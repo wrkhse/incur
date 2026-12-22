@@ -1078,6 +1078,11 @@ impl Server<'_> {
                 };
                 let call = Call {
                     elicit: elicit.clone(),
+                    meta: params
+                        .get("_meta")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .map(Arc::new),
                     notify,
                     request,
                     token,
@@ -1389,6 +1394,7 @@ impl Server<'_> {
                     format: Format::Json,
                     format_explicit: true,
                     globals,
+                    meta: call.meta,
                     name: self.name.clone(),
                     request: call.request,
                     vars: context.vars.clone(),
@@ -1527,6 +1533,8 @@ fn error_fields(error: &Error) -> Option<Value> {
 struct Call<'a> {
     /// Elicitation for the call.
     elicit: Elicit,
+    /// The request's `_meta`.
+    meta: Option<Arc<Map<String, Value>>>,
     /// Sends notifications.
     notify: &'a mut (dyn FnMut(Value) + Send),
     /// The HTTP request.
