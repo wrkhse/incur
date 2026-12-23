@@ -776,6 +776,7 @@ impl Cli {
             direct: direct || settings.discovery == mcp::Discovery::Direct,
             instructions: settings.instructions.clone(),
             name: settings.name.clone().unwrap_or_else(|| self.name.clone()),
+            on_invalid_input: settings.on_invalid_input.clone(),
             title: settings.title.clone(),
             tools,
             version: self.version.clone().unwrap_or_else(|| "0.0.0".into()),
