@@ -40,6 +40,19 @@ pub enum Discovery {
     Progressive,
 }
 
+/// A function told of a tool's name and a request's `_meta`.
+type Report = dyn Fn(&str, Option<Arc<Map<String, Value>>>) + Send + Sync;
+
+/// Told of a tool call whose arguments do not fit the tool.
+#[derive(Clone)]
+pub(crate) struct OnInvalidInput(pub(crate) Arc<Report>);
+
+impl std::fmt::Debug for OnInvalidInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnInvalidInput")
+    }
+}
+
 /// MCP server settings, for `--mcp`, MCP over HTTP, and `mcp add`.
 ///
 /// `Mcp::from(false)` hides a mounted group from MCP clients.
@@ -74,6 +87,8 @@ pub struct Mcp {
     pub(crate) instructions: Option<String>,
     /// The server name, defaulting to the CLI name.
     pub(crate) name: Option<String>,
+    /// Told of refused arguments.
+    pub(crate) on_invalid_input: Option<OnInvalidInput>,
     /// Whether MCP over HTTP is stateless.
     pub(crate) stateless: bool,
     /// The human-readable server title.
@@ -108,6 +123,7 @@ impl Mcp {
             include: Vec::new(),
             instructions: None,
             name: None,
+            on_invalid_input: None,
             stateless: true,
             title: None,
         }
@@ -168,6 +184,18 @@ impl Mcp {
     #[must_use]
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    /// Sets a function told of each call that [`Discovery::Direct`] refuses because its arguments
+    /// do not fit the tool: the tool's name and the `_meta` of the request. Such a call never
+    /// reaches middleware.
+    #[must_use]
+    pub fn on_invalid_input(
+        mut self,
+        f: impl Fn(&str, Option<Arc<Map<String, Value>>>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_invalid_input = Some(OnInvalidInput(Arc::new(f)));
         self
     }
 
@@ -862,6 +890,8 @@ pub(crate) struct Server<'a> {
     pub(crate) instructions: Option<String>,
     /// The server name, also used to prefix suggested commands.
     pub(crate) name: String,
+    /// Told of arguments refused before middleware.
+    pub(crate) on_invalid_input: Option<OnInvalidInput>,
     /// The server title.
     pub(crate) title: Option<String>,
     /// The tools.
@@ -1225,7 +1255,12 @@ impl Server<'_> {
                 None => Map::new(),
                 Some(merged) => match validate(merged, arguments) {
                     Ok(params) => params,
-                    Err(message) => return Some(input_error(name, &message)),
+                    Err(message) => {
+                        if let Some(OnInvalidInput(f)) = &self.on_invalid_input {
+                            f(name, call.meta);
+                        }
+                        return Some(input_error(name, &message));
+                    }
                 },
             };
             return Some(self.run(tool, &params, true, call).await);

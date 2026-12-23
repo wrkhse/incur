@@ -1049,6 +1049,50 @@ fn passes_mcp_request_meta_to_commands() {
     assert_eq!(direct["call"], Value::Null);
 }
 
+/// Arguments refused before middleware are reported with the request's `_meta`.
+#[test]
+fn reports_mcp_arguments_refused_before_middleware() {
+    #[derive(Deserialize, Schema)]
+    struct Text {
+        #[expect(dead_code, reason = "Only its schema matters.")]
+        text: String,
+    }
+
+    let refused = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&refused);
+    let cli = Cli::new("cat")
+        .update(false)
+        .sync(false)
+        .mcp(
+            Mcp::new()
+                .discovery(Discovery::Direct)
+                .on_invalid_input(move |tool, meta| {
+                    let call = meta.and_then(|meta| meta.get("callId").cloned());
+                    seen.lock().unwrap().push((tool.to_owned(), call));
+                }),
+        )
+        .command(
+            "say",
+            Command::new().run(|_: Context<(), Text>| incur::ok(1)),
+        );
+    let lines = [
+        INITIALIZE,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"say","arguments":{"text":1},"_meta":{"callId":"c1"}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"say","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"say","arguments":{"text":"a"}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"none","arguments":{}}}"#,
+    ];
+    let output = run(&cli, &["--mcp"], &[], &lines, false).1;
+    assert_eq!(output.matches("Input validation error").count(), 2);
+    assert_eq!(
+        *refused.lock().unwrap(),
+        [
+            ("say".to_owned(), Some(json!("c1"))),
+            ("say".to_owned(), None)
+        ]
+    );
+}
+
 #[derive(Deserialize, Schema)]
 struct Pair {
     /// Key
@@ -2233,7 +2277,7 @@ fn describes_builders_and_bodies() {
     Body(Stream)
     Fetch(Handler) Fetch("http://h.test/a") Fetch("nope")
     Openapi { mode: Operation, versions: All, .. }
-    Mcp { agents: [], cache: None, command: None, discovery: Progressive, enabled: true, exclude: [], include: [], instructions: None, name: None, stateless: true, title: None }
+    Mcp { agents: [], cache: None, command: None, discovery: Progressive, enabled: true, exclude: [], include: [], instructions: None, name: None, on_invalid_input: None, stateless: true, title: None }
     Tool { annotations: None, app: None, description: None, enabled: true, headers: [], icons: None, instructions: None, name: None, title: None }
     SkillSync { body: None, command: None, cwd: None, depth: None, enabled: true, include: [], suggestions: [] }
     "#);
